@@ -15,7 +15,8 @@ LMUI.layers = (() => {
   }
 
   function selectedExisting() {
-    return LMState.selectedIds.filter(id => LMState.layers.some(l => l.id === id));
+    const ids = new Set(LMState.layers.map(l => l.id));
+    return LMState.selectedIds.filter(id => ids.has(id));
   }
 
   // ---- 고정 영역 ----
@@ -93,25 +94,48 @@ LMUI.layers = (() => {
   // ---- 트리 ----
 
   // 체크 = 지금 고른 조합에서 켜짐 (어느 항목 때문에 켜졌든). onSet이 null이면 조합을 고를 수 없는 상태.
+  function checkTitle(on, group) {
+    return (on ? '이 조합에서 켜짐 (클릭하면 이 조합에서만 빼기)' : '이 조합에 넣기') +
+      (group ? ' · Ctrl+클릭: 하위 레이어까지' : '');
+  }
+
   function checkbox(l, onSet) {
-    const state = onSet.has(l.id) ? 'checked' : 'none';
-    const deep = l.kind === 'group' ? ' · Ctrl+클릭: 하위 레이어까지' : '';
-    return `<span class="cb ${state}" title="${state === 'checked' ? '이 조합에서 켜짐 (클릭하면 이 조합에서만 빼기)' : '이 조합에 넣기'}${deep}"></span>`;
+    const on = onSet.has(l.id);
+    return `<span class="cb ${on ? 'checked' : 'none'}" title="${checkTitle(on, l.kind === 'group')}"></span>`;
+  }
+
+  function shortList(names) {
+    return names.length > 3 ? names[0] + ' 외 ' + (names.length - 1) + '개' : names.join(', ');
   }
 
   function row(l, onSet, namesByLayer) {
     const selected = LMState.selectedIds.includes(l.id) ? ' selected' : '';
     const caret = l.kind === 'group' ? `<span class="caret">${LMState.collapsed.has(l.id) ? '▸' : '▾'}</span>` : '<span class="caret"></span>';
-    const names = namesByLayer.get(l.id);
-    const list = names ? `<span class="combos" title="${esc(names.join(', '))}">${esc(names.join(', '))}</span>` : '';
+    const names = namesByLayer.get(l.id) || [];
+    const list = `<span class="combos" title="${esc(names.join(', '))}">${esc(shortList(names))}</span>`;
     return `<div class="layer-row ${l.kind}${selected}" data-layer="${l.id}" style="padding-left:${4 + l.depth * 14}px">
       ${caret}${onSet ? checkbox(l, onSet) : ''}<span class="eye${l.visible ? ' on' : ''}"${LMColors.layerHex(l.color) ? ` style="background:${LMColors.layerHex(l.color)}" title="포토샵 레이어 색"` : ''}>${l.visible ? '👁' : '·'}</span>
-      <span class="name">${esc(l.name)}</span>${list}</div>`;
+      <span class="name" title="${esc(l.name)}">${esc(l.name)}</span>${list}</div>`;
   }
 
   // 그림 쪽 최소 160px, 목록 쪽 최소 320px. 둘 다 못 지킬 만큼 좁으면 그림 최소를 지킨다.
   function splitRatio(ratio, total) {
     return LMCore.previewCache.clampSplit(ratio, total, 160, 320);
+  }
+
+  function comboNames(affected) {
+    const { categories, combos } = LMState.docData;
+    const entries = affected ? combos.filter(c => c.layers.some(id => affected.has(id))) : combos;
+    const namesByLayer = new Map();
+    for (const e of C().sortCombos(entries, categories)) {
+      const name = C().comboName(e.when, categories);
+      for (const id of e.layers) {
+        if (affected && !affected.has(id)) continue;
+        if (!namesByLayer.has(id)) namesByLayer.set(id, []);
+        namesByLayer.get(id).push(name);
+      }
+    }
+    return namesByLayer;
   }
 
   function render(el) {
@@ -121,16 +145,7 @@ LMUI.layers = (() => {
     LMState.combo = C().fillCombo(LMState.combo, cats);
     const variation = C().previewVariation(LMState.combo, cats);
     const onSet = cats.length && variation ? new Set(C().onLayerIds(LMState.docData.combos, variation)) : null;
-    const sorted = C().sortCombos(LMState.docData.combos, cats);
-    // 행마다 조합 목록을 다시 정렬하지 않도록 한 번에 모은다 (레이어 수백 개 대비).
-    const namesByLayer = new Map();
-    for (const e of sorted) {
-      const name = C().comboName(e.when, cats);
-      for (const id of e.layers) {
-        if (!namesByLayer.has(id)) namesByLayer.set(id, []);
-        namesByLayer.get(id).push(name);
-      }
-    }
+    const namesByLayer = comboNames();
     const noValues = cats.length && !variation ? '<p class="hint">값이 없는 카테고리가 있어 조합을 고를 수 없습니다. 카테고리 탭에서 값을 추가하세요.</p>' : '';
     const bar = cats.length
       ? pickerBar(cats) + noValues + (variation ? clipBar() + bulkBar(cats, variation) : '') + toggleBar() + noticeBar()
@@ -150,16 +165,64 @@ LMUI.layers = (() => {
     LMPanelPreview.attachCanvas();
   }
 
-  // 조합 선택이나 조합 데이터가 바뀐 뒤: 먼저 그리고, 미리보기가 켜져 있으면 반영한 뒤 눈 아이콘을 다시 그린다.
+  // 행을 교체하지 않아야 저장을 기다리는 동안의 다음 클릭과 스크롤이 유지된다.
+  function paintSelection() {
+    const selected = new Set(LMState.selectedIds);
+    document.querySelectorAll('#tab-layers .layer-row').forEach(row => {
+      row.classList.toggle('selected', selected.has(Number(row.dataset.layer)));
+    });
+  }
+
+  function paintChecks(targets) {
+    const affected = targets && new Set(targets);
+    const names = affected && comboNames(affected);
+    const checked = new Set(C().onLayerIds(LMState.docData.combos, currentVariation()));
+    document.querySelectorAll('#tab-layers .layer-row').forEach(row => {
+      const id = Number(row.dataset.layer);
+      if (affected && !affected.has(id)) return;
+      const cb = row.querySelector('.cb');
+      const on = checked.has(id);
+      if (cb && cb.classList.contains('checked') !== on) {
+        cb.className = on ? 'cb checked' : 'cb none';
+        cb.title = checkTitle(on, row.classList.contains('group'));
+      }
+      if (affected) {
+        const list = row.querySelector('.combos');
+        const entries = names.get(id) || [];
+        list.textContent = shortList(entries);
+        list.title = entries.join(', ');
+      }
+    });
+    const reset = document.querySelector('#tab-layers .reset');
+    if (reset) reset.disabled = !LMState.docData.combos.length;
+  }
+
+  function paintEyes() {
+    const visible = new Set(LMState.layers.filter(l => l.visible).map(l => l.id));
+    document.querySelectorAll('#tab-layers .layer-row').forEach(row => {
+      const eye = row.querySelector('.eye');
+      const on = visible.has(Number(row.dataset.layer));
+      if (eye.classList.contains('on') === on) return;
+      eye.classList.toggle('on', on);
+      eye.textContent = on ? '👁' : '·';
+    });
+    const label = document.querySelector('#tab-layers .preview-label');
+    if (label && LMPreview.isOn()) label.textContent = LMPreview.label();
+  }
+
   // 패널 미리보기는 캔버스 반영 뒤에: 호스트 호출은 차례로 처리되므로, 먼저 부르면 빠른 캔버스 반영이
   // 몇 초 걸리는 그리기 뒤에서 기다린다 (#2).
-  async function afterComboChange() {
-    LMApp.render();
+  async function updatePreviews() {
     if (LMPreview.isOn()) {
       await LMPreview.apply();
-      LMApp.render();
+      paintEyes();
     }
     LMPanelPreview.request(false);
+  }
+
+  function afterComboChange() {
+    LMApp.render();
+    return updatePreviews();
   }
 
   // ---- 조작 ----
@@ -188,7 +251,7 @@ LMUI.layers = (() => {
       LMState.selectedIds = [id];
       LMState.anchorId = id;
     }
-    LMApp.render();
+    paintSelection();
     await syncSelection();
   }
 
@@ -302,9 +365,11 @@ LMUI.layers = (() => {
   async function onCheckbox(cb, rowEl, e) {
     const targets = checkboxTargets(Number(rowEl.dataset.layer), e.ctrlKey || e.metaKey);
     if (!setInCurrent(targets, !cb.classList.contains('checked'))) return;
-    // 저장이 끝난 뒤에 다시 그린다 (categories.js commit()과 같은 이유: 클릭 삼킴 방지).
+    const combos = LMState.docData.combos;
+    paintChecks(targets);
     await LMApp.saveDocData();
-    return afterComboChange();
+    // 연속 체크 중 이미 다음 저장이 시작됐으면 마지막 상태만 미리본다.
+    if (LMState.docData && LMState.docData.combos === combos) return updatePreviews();
   }
 
   async function onClick(e) {
@@ -384,7 +449,10 @@ LMUI.layers = (() => {
     const pick = e.target.closest('#tab-layers select[data-combo-cat]');
     if (pick) {
       LMState.combo = Object.assign({}, LMState.combo, { [pick.dataset.comboCat]: pick.value });
-      return afterComboChange();
+      if (LMState.bulkCopy) return afterComboChange();
+      if (!currentVariation()) return;
+      paintChecks();
+      return updatePreviews();
     }
   }
 
@@ -443,5 +511,5 @@ LMUI.layers = (() => {
     }, 150);
   });
 
-  return { render, afterComboChange, checkboxTargets, setInCurrent, copyCombo, pastePlan, pasteCombo, pasteFromClipboard, resetCombos, toggleBulkCopy, runBulkCopy };
+  return { render, paintSelection, afterComboChange, checkboxTargets, setInCurrent, copyCombo, pastePlan, pasteCombo, pasteFromClipboard, resetCombos, toggleBulkCopy, runBulkCopy };
 })();

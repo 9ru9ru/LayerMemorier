@@ -234,13 +234,19 @@ LMUI.categories = (() => {
       // 라벨이 이름과 같았으면(따로 고친 적 없음) 이름을 따라간다.
       const old = target.name;
       target.name = input.value;
-      if (target.label === old) target.label = input.value;
+      if (target.label === old) {
+        target.label = input.value;
+        row.querySelector('.v-label').value = input.value;
+      }
     } else if (input.type === 'checkbox') {
       target[field] = input.checked;
     } else {
       target[field] = input.value;
     }
-    return commit();
+    // 텍스트·형식 변경은 예시만 업데이트한다. 다음 칸과 입력 중인 글자를 그대로 둔다.
+    const example = input.closest('[data-category]').querySelector('.example');
+    if (example) example.outerHTML = exampleLine(c);
+    return LMApp.saveDocData();
   }
 
   return { render, fieldSelector, reloadPresets: () => { presets = null; } };

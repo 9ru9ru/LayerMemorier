@@ -98,7 +98,8 @@ function loadPanel(opts = {}) {
     get: (_, name) => vm.runInContext(String(name), ctx),
     set: (_, name, value) => { ctx[name] = value; return true; },
   });
-  return { ctx: api, el: (w, h) => fakeEl(w, h) };
+  const boot = () => vm.runInContext(fs.readFileSync(path.join(CLIENT, 'main.js'), 'utf8'), ctx);
+  return { ctx: api, el: (w, h) => fakeEl(w, h), boot };
 }
 
 module.exports = { loadPanel, fakeEl, memoryStorage };

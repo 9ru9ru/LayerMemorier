@@ -82,7 +82,8 @@ test('selectLayers / getSelectedLayerIds round-trip (multi-select)', () => {
   psCall('selectLayers', [byName.B1, byName.GA]);
   assert.deepEqual(psCall('getSelectedLayerIds').sort((a, b) => a - b), [byName.B1, byName.GA].sort((a, b) => a - b));
   psCall('selectLayers', [byName.H]);
-  assert.deepEqual(psCall('getSelectedLayerIds'), [byName.H]);
+  assert.deepEqual(psCall('getSelectedLayerIds', psCall('getDocInfo')), [byName.H]);
+  assert.throws(() => psCall('getSelectedLayerIds', { path: 'D:/other.psd' }), /active document changed/);
 });
 
 test('applyVisibility sets visibility as one history step', () => {

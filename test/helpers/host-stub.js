@@ -82,6 +82,8 @@ function loadHost(opts = {}) {
   }
 
   function executeActionGet(ref) {
+    const layer = ref.refs.find(r => r[0] === 'Lyr ');
+    if (layer && o.visibility) return { getBoolean: () => o.visibility[layer[1]] };
     const h = ref.refs.find(r => r[0] === 'HstS');
     if (h) {
       // ItmI는 1부터. putIndex 참조면 그 항목, 아니면 현재 항목.

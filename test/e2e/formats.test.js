@@ -73,6 +73,34 @@ test('fast path: PNG-24 interlace flag, PNG-8 palette with transparency', () => 
   assert.equal(pixel(img, 60, 20)[3], 0, 'empty cell stays transparent');
 });
 
+test('quick PNG keeps the visible pixels, crop and interlace but never exports private PSD data', () => {
+  const ctx = setup();
+  psRun('app.activeDocument.convertProfile("sRGB IEC61966-2.1", Intent.RELATIVECOLORIMETRIC, true, false); "ok"');
+  assert.equal(psCall('getDocInfo').quickPng, true);
+  psCall('writeDocData', { ...ctx.docData, destination: 'C:/lm-private-test' });
+  const before = psCall('getLayers');
+  const v = V(ctx, 'a1', 'b2', 'n1');
+  const options = { trim: 'each', scale: 50, padding: 5 };
+  okAll(run(ctx, [
+    jobFor(ctx, v, options, 'web.png'),
+    jobFor(ctx, v, { ...options, png24: { quick: true } }, 'quick.png'),
+    jobFor(ctx, v, { png24: { quick: true, interlaced: true } }, 'quick-inter.png'),
+    jobFor(ctx, v, { png24: { quick: true, transparency: false } }, 'quick-matte.png'),
+  ]));
+  assert.equal(head('quick-inter.png', 29)[28], 1);
+  assert.equal(pixel(png('quick-matte.png'), 20, 20)[3], 255, 'opaque keeps the web matte');
+  const web = png('web.png'), quick = png('quick.png');
+  assert.deepEqual([quick.width, quick.height], [web.width, web.height]);
+  for (let i = 0; i < web.data.length; i += 4) {
+    assert.equal(quick.data[i + 3], web.data[i + 3]);
+    if (web.data[i + 3]) assert.deepEqual(quick.data.subarray(i, i + 3), web.data.subarray(i, i + 3));
+  }
+  const raw = fs.readFileSync(out('quick-inter.png'));
+  assert.ok(!raw.includes('lm-private-test') && !raw.includes('XML:com.adobe.xmp'));
+  assert.equal(psCall('readDocData').destination, 'C:/lm-private-test');
+  assert.deepEqual(psCall('getLayers'), before);
+});
+
 test('fast path: JPG has a JPEG header and quality changes the size', () => {
   const ctx = setup();
   const v = V(ctx, 'a0', 'b0', 'n1');

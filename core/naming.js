@@ -27,26 +27,32 @@
     return parts.filter(p => p !== '').join(delimiter);
   }
 
-  function relativePath(doc, variation) {
+  function pathBuilder(doc) {
     const out = output.normalize(doc.output);
     const base = sanitize(doc.baseName);
     const delimiter = doc.delimiter == null ? '_' : doc.delimiter;
-    const tokens = [];
-    const folders = [];
-    for (const category of doc.categories) {
-      const value = category.values.find(v => v.id === variation[category.id]);
-      const t = value ? token(category, value) : '';
-      tokens.push(t);
-      if (!category.folder) continue;
-      if (out.folderName === 'value') { if (t !== '') folders.push(t); }
-      else folders.push(join([base].concat(tokens), delimiter));
-    }
-    const file = join([base].concat(tokens), delimiter) + out.suffix + '.' + output.extension(out.format);
-    const path = folders.concat([file]).join('/');
-    if (out.letterCase === 'lower') return path.toLowerCase();
-    if (out.letterCase === 'upper') return path.toUpperCase();
-    return path;
+    const cats = doc.categories.map(c => ({
+      id: c.id, folder: c.folder, tokens: new Map(c.values.map(v => [v.id, token(c, v)])),
+    }));
+    return variation => {
+      const parts = [base];
+      const folders = [];
+      for (const c of cats) {
+        const t = c.tokens.get(variation[c.id]) || '';
+        parts.push(t);
+        if (!c.folder) continue;
+        if (out.folderName === 'value') { if (t !== '') folders.push(t); }
+        else folders.push(join(parts, delimiter));
+      }
+      const file = join(parts, delimiter) + out.suffix + '.' + output.extension(out.format);
+      const path = folders.concat([file]).join('/');
+      if (out.letterCase === 'lower') return path.toLowerCase();
+      if (out.letterCase === 'upper') return path.toUpperCase();
+      return path;
+    };
   }
 
-  return { sanitize, token, relativePath };
+  function relativePath(doc, variation) { return pathBuilder(doc)(variation); }
+
+  return { sanitize, token, relativePath, pathBuilder };
 });

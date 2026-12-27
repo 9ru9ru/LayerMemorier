@@ -46,11 +46,11 @@ var LM = LM || {};
   // as('px') is only reliable in pixel units, same as withMergedDuplicate.
   function pixelSize(d) {
     var units = app.preferences.rulerUnits;
-    app.preferences.rulerUnits = Units.PIXELS;
+    if (units !== Units.PIXELS) app.preferences.rulerUnits = Units.PIXELS;
     try {
       return { width: d.width.as('px'), height: d.height.as('px') };
     } finally {
-      app.preferences.rulerUnits = units;
+      if (units !== Units.PIXELS) app.preferences.rulerUnits = units;
     }
   }
 
@@ -65,6 +65,7 @@ var LM = LM || {};
       path: p,
       width: size.width,
       height: size.height,
+      quickPng: supportsQuickPng(d),
       saved: d.saved
     };
   });
@@ -119,8 +120,10 @@ var LM = LM || {};
     return out;
   });
 
-  LM.getSelectedLayerIds = wrap(function () {
+  LM.getSelectedLayerIds = wrap(function (expect) {
+    if (expect && !hasDoc()) throw new Error('no document');
     if (!hasDoc()) return [];
+    if (expect) checkExpectedDoc(expect);
     var ref = new ActionReference();
     ref.putProperty(cid('Prpr'), sid('targetLayers'));
     ref.putEnumerated(cid('Dcmn'), cid('Ordn'), cid('Trgt'));
@@ -234,8 +237,22 @@ var LM = LM || {};
 
   function visibilityOf(id) {
     var r = new ActionReference();
+    r.putProperty(cid('Prpr'), cid('Vsbl'));
     r.putIdentifier(cid('Lyr '), id);
     return executeActionGet(r).getBoolean(cid('Vsbl'));
+  }
+
+  // Checking a single property costs much less than asking Photoshop to redraw
+  // unchanged layers. Read live eyes: edits between jobs need not create history.
+  function applyExportVisibility(job) {
+    var on = [], off = [], i;
+    for (i = 0; job.on && i < job.on.length; i++) {
+      if (!visibilityOf(job.on[i])) on.push(job.on[i]);
+    }
+    for (i = 0; job.off && i < job.off.length; i++) {
+      if (visibilityOf(job.off[i])) off.push(job.off[i]);
+    }
+    applyVisibilityAs('LayerMemorier export', on, off);
   }
 
   function setVisibleMany(ids, on) {
@@ -406,6 +423,67 @@ var LM = LM || {};
     return doc.width.as('px') > 8192 || doc.height.as('px') > 8192;
   }
 
+  // Native PNG does not perform Save for Web's color conversion or matte.
+  function supportsQuickPng(doc) {
+    try {
+      return doc.mode === DocumentMode.RGB && doc.bitsPerChannel === BitsPerChannelType.EIGHT &&
+        doc.colorProfileName === 'sRGB IEC61966-2.1';
+    } catch (e) { return false; }
+  }
+
+  // A native save includes the PSD's XMP (including lm:data and local paths).
+  // Copy only image chunks, unchanged including their CRCs. Use bounded reads
+  // even for a large IDAT, and never put the unfiltered file in the output dir.
+  function copyPngImage(src, dest) {
+    if (!src.open('r')) throw new Error('cannot open temporary PNG');
+    try {
+      src.encoding = 'BINARY';
+      if (!dest.open('w')) throw new Error('cannot write PNG: ' + dest.fsName);
+      try {
+        dest.encoding = 'BINARY';
+        var signature = src.read(8);
+        if (signature !== '\x89PNG\r\n\x1a\n' || !dest.write(signature)) throw new Error('invalid PNG signature');
+        var data = false;
+        for (;;) {
+          var head = src.read(8);
+          if (head.length !== 8) throw new Error('incomplete PNG header');
+          var type = head.substring(4);
+          var left = 4 + head.charCodeAt(0) * 16777216 + head.charCodeAt(1) * 65536 +
+            head.charCodeAt(2) * 256 + head.charCodeAt(3);
+          if (type !== 'IHDR' && type !== 'PLTE' && type !== 'tRNS' && type !== 'IDAT' && type !== 'IEND') {
+            if (!src.seek(left, 1)) throw new Error('incomplete PNG metadata');
+            continue;
+          }
+          if (!dest.write(head)) throw new Error('cannot write PNG header');
+          while (left > 0) {
+            var chunk = src.read(Math.min(left, 262144));
+            if (!chunk.length || !dest.write(chunk)) throw new Error('cannot copy PNG data');
+            left -= chunk.length;
+          }
+          if (type === 'IDAT') data = true;
+          if (type === 'IEND') break;
+        }
+        if (!data) throw new Error('missing PNG image');
+      } finally {
+        if (!dest.close()) throw new Error('cannot finish PNG: ' + dest.fsName);
+      }
+    } finally { src.close(); }
+  }
+
+  function saveQuickPng(doc, file, o) {
+    var raw = new File(Folder.temp.fsName + '/lm_png_' + new Date().getTime() + '_' + Math.floor(Math.random() * 1000000) + '.png');
+    if (raw.exists) throw new Error('temporary PNG already exists');
+    try {
+      var p = new PNGSaveOptions();
+      p.compression = 1;
+      p.interlaced = o.interlaced;
+      doc.saveAs(raw, p, true, Extension.LOWERCASE);
+      copyPngImage(raw, file);
+    } finally {
+      if (raw.exists) raw.remove();
+    }
+  }
+
   // PNG-24 / PNG-8 / JPG through Save for Web on the active document `doc`,
   // with the 8192px fallbacks of export spec section 5.3.
   function saveWeb(doc, file, o) {
@@ -416,6 +494,8 @@ var LM = LM || {};
     } else if (o.format === 'jpg') {
       if (big) saveAsJpg(doc, file, o.jpg, extensionCase(o));
       else sfwJpg(doc, file, o.jpg);
+    } else if (o.png24.quick && o.png24.transparency && supportsQuickPng(doc)) {
+      saveQuickPng(doc, file, o.png24);
     } else if (big) {
       var p = new PNGSaveOptions();
       p.compression = 6;
@@ -564,7 +644,7 @@ var LM = LM || {};
   function withMergedDuplicate(doc, name, fn) {
     var units = app.preferences.rulerUnits;
     var dup = null;
-    app.preferences.rulerUnits = Units.PIXELS;
+    if (units !== Units.PIXELS) app.preferences.rulerUnits = Units.PIXELS;
     try {
       dup = doc.duplicate(name, true);
       return fn(dup);
@@ -572,8 +652,8 @@ var LM = LM || {};
       if (dup) {
         try { dup.close(SaveOptions.DONOTSAVECHANGES); } catch (e) {}
       }
-      app.activeDocument = doc;
-      app.preferences.rulerUnits = units;
+      if (app.activeDocument !== doc) app.activeDocument = doc;
+      if (units !== Units.PIXELS) app.preferences.rulerUnits = units;
     }
   }
 
@@ -635,7 +715,7 @@ var LM = LM || {};
     activateExpected(a.doc);
     var doc = app.activeDocument;
     return withoutDialogs(function () {
-      applyVisibilityAs('LayerMemorier export', a.on, a.off);
+      applyExportVisibility(a);
       return { bounds: withMergedDuplicate(doc, 'lm_measure_tmp', contentBounds) };
     });
   });
@@ -657,7 +737,7 @@ var LM = LM || {};
     var o = job.output || LEGACY_OUTPUT;
     var fast = job.output ? job.fast === true : true;
     return withoutDialogs(function () {
-      applyVisibilityAs('LayerMemorier export', job.on, job.off);
+      applyExportVisibility(job);
       var target = targetFile(job.path, o.overwrite);
       ensureFolder(target.parent);
       saveReplacing(target, function (tmp) {

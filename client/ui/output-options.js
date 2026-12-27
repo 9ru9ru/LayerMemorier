@@ -40,9 +40,15 @@ LMUI.outputOptions = (() => {
   // 비활성 규칙은 export spec §6 그대로.
   function formatOptions(o) {
     switch (o.format) {
-      case 'png24':
+      case 'png24': {
+        const compatible = LMState.docInfo && LMState.docInfo.quickPng && o.png24.transparency;
+        const tip = '투명한 8비트 sRGB PNG에만 적용합니다. 압축을 줄여 빠르게 저장합니다. 파일이 커질 수 있고 저작권 등 메타데이터는 제외됩니다.';
+        const note = compatible ? '메타데이터 제외 · 파일이 커질 수 있습니다.' : '빠른 저장은 투명도와 8비트 sRGB 문서가 필요합니다.';
         return check(o, 'png24.transparency', '투명도') + check(o, 'png24.interlaced', '인터레이스') +
-          field('매트', select(o, 'png24.matte', MATTES, o.png24.transparency));
+          field('매트', select(o, 'png24.matte', MATTES, o.png24.transparency)) +
+          check(o, 'png24.quick', '빠른 저장', !compatible, tip) +
+          (o.png24.quick ? `<span class="hint">${note}</span>` : '');
+      }
       case 'png8': {
         const p = o.png8;
         return field('색상 감소', select(o, 'png8.reduction', REDUCTIONS)) +
@@ -75,7 +81,7 @@ LMUI.outputOptions = (() => {
 
   // 폴더 이름 예시: 지금 문서의 첫 배리에이션으로 만든 폴더 경로.
   function folderExample(d, mode) {
-    const v = LMCore.variation.enumerate(d.categories)[0];
+    const v = LMCore.combos.previewVariation({}, d.categories);
     if (!v) return '폴더 없음';
     const doc = Object.assign({}, d, { output: Object.assign({}, d.output, { folderName: mode, suffix: '', letterCase: 'keep' }) });
     const parts = LMCore.naming.relativePath(doc, v).split('/');

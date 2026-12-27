@@ -418,10 +418,11 @@ const LMPanelPreview = (() => {
 
   function allUnits() {
     const d = LMState.docData;
+    const visible = LMCore.combos.visibilityResolver(d.combos, LMState.layers);
     const seen = new Set();
     const sets = [];
     for (const v of LMCore.variation.enumerate(d.categories)) {
-      const ids = LMCore.combos.visibleLayerIds(d.combos, LMState.layers, v);
+      const ids = visible(v);
       const key = ids.join(',');
       if (!seen.has(key)) {
         seen.add(key);
@@ -506,6 +507,11 @@ const LMPanelPreview = (() => {
     const now = Date.now();
     if (now - hoverAt < HOVER_MS) return Promise.resolve();
     hoverAt = now;
+    return onSelection();
+  }
+
+  function onSelection() {
+    if (!isWatching() || !LMState.docData) return Promise.resolve();
     return checkChanges(false).then(changed => (changed ? request(false) : undefined));
   }
 
@@ -669,5 +675,5 @@ const LMPanelPreview = (() => {
     attachCanvas();
   }
 
-  return { isOn, setOn, ratio, setRatio, isFast, setFast, percent, setPercent, fastHtml, qualityHtml, showPercent, attachCanvas, onHover, onSaved, onClosed, beforeOwnSteps, afterOwnSteps, prune, isPreparing, prepareAll, cancelPrepare, request, onRefresh, paneHtml, state };
+  return { isOn, setOn, ratio, setRatio, isFast, setFast, percent, setPercent, fastHtml, qualityHtml, showPercent, attachCanvas, onHover, onSelection, onSaved, onClosed, beforeOwnSteps, afterOwnSteps, prune, isPreparing, prepareAll, cancelPrepare, request, onRefresh, paneHtml, state };
 })();

@@ -9,9 +9,9 @@
 })(typeof self !== 'undefined' ? self : this, function (combosLib, naming) {
   'use strict';
 
-  function buildJobs(docData, layers, variations) {
+  // 설정을 바꾸거나 진행률을 표시할 때는 수천 장의 on/off 목록이 필요 없다.
+  function previewJobs(docData, layers, variations) {
     const combos = docData.combos || [];
-    const allIds = layers.map(l => l.id).sort((a, b) => a - b);
     const warnings = [];
 
     for (const id of combosLib.orphanLayerIds(combos, layers)) warnings.push({ type: 'orphan', layerId: id });
@@ -23,19 +23,28 @@
 
     const seen = new Map();
     const conflicts = [];
+    const pathFor = naming.pathBuilder(docData);
     const jobs = variations.map(variation => {
-      // independent preview spec §3.1: 문서의 모든 레이어를 켜짐/꺼짐으로 나눈다 (PSD 눈 상태와 무관).
-      const onSet = new Set(combosLib.visibleLayerIds(combos, layers, variation));
-      const on = allIds.filter(id => onSet.has(id));
-      const off = allIds.filter(id => !onSet.has(id));
-      const relativePath = naming.relativePath(docData, variation);
+      const relativePath = pathFor(variation);
       const count = (seen.get(relativePath) || 0) + 1;
       seen.set(relativePath, count);
       if (count === 2) conflicts.push(relativePath);
-      return { on, off, relativePath };
+      return { relativePath };
     });
 
     return { jobs, conflicts, warnings };
+  }
+
+  function buildJobs(docData, layers, variations) {
+    const plan = previewJobs(docData, layers, variations);
+    const allIds = layers.map(l => l.id).sort((a, b) => a - b);
+    const visible = combosLib.visibilityResolver(docData.combos || [], layers);
+    plan.jobs.forEach((job, i) => {
+      job.on = visible(variations[i]);
+      const on = new Set(job.on);
+      job.off = allIds.filter(id => !on.has(id));
+    });
+    return plan;
   }
 
   // 폴더 구성 미리보기 (#15): 경로 목록을 폴더별로 묶는다. 실제 내보낼 경로에서 만들므로 결과와 어긋나지 않는다.
@@ -65,5 +74,5 @@
     return { rows, rootFiles: root.count };
   }
 
-  return { buildJobs, folderSummary };
+  return { buildJobs, previewJobs, folderSummary };
 });

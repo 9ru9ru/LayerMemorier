@@ -42,12 +42,42 @@
   // independent preview spec §3.1. 체크한 레이어(문서에 있는 것) + 그 조상 그룹. PSD 눈 상태와 무관하다.
   function visibleLayerIds(combos, layers, variation) {
     const byId = new Map(layers.map(l => [l.id, l]));
+    return withParents(onLayerIds(combos, variation), byId);
+  }
+
+  function withParents(ids, byId) {
     const set = new Set();
-    for (const id of onLayerIds(combos, variation)) {
+    for (const id of ids) {
       // 이미 넣은 레이어를 만나면 그 위 조상도 이미 들어 있다.
       for (let l = byId.get(id); l && !set.has(l.id); l = l.parentId != null ? byId.get(l.parentId) : null) set.add(l.id);
     }
     return Array.from(set).sort(asc);
+  }
+
+  // 내보내기·레이어 준비 한 번에만 쓰는 색인. 조건의 키가 같은 항목을 묶어
+  // "모든 조합", 일부 카테고리만 지정한 항목, 완전한 조합을 각각 한 번씩 찾는다.
+  function visibilityResolver(combos, layers) {
+    const byId = new Map(layers.map(l => [l.id, l]));
+    const groups = new Map();
+    const keyOf = (keys, v) => JSON.stringify(keys.map(k => v[k]));
+    for (const c of combos) {
+      const keys = Object.keys(c.when).sort();
+      const group = JSON.stringify(keys);
+      if (!groups.has(group)) groups.set(group, { keys, entries: new Map() });
+      const entries = groups.get(group).entries;
+      const key = keyOf(keys, c.when);
+      if (!entries.has(key)) entries.set(key, []);
+      entries.get(key).push(c.layers);
+    }
+    return variation => {
+      const ids = new Set();
+      for (const { keys, entries } of groups.values()) {
+        if (!keys.every(k => has(variation, k))) continue;
+        const hits = entries.get(keyOf(keys, variation));
+        if (hits) for (const list of hits) for (const id of list) ids.add(id);
+      }
+      return withParents(ids, byId);
+    };
   }
 
   // independent preview spec §3.3. ids와 그중 그룹의 모든 하위 레이어.
@@ -289,7 +319,7 @@
   }
 
   return {
-    matches, covers, sameWhen, onLayerIds, visibleLayerIds, withDescendants, unusedLayerIds, layerSignature, managedLayerIds, orphanLayerIds, pruneOrphans,
+    matches, covers, sameWhen, onLayerIds, visibleLayerIds, visibilityResolver, withDescendants, unusedLayerIds, layerSignature, managedLayerIds, orphanLayerIds, pruneOrphans,
     toggle, fillCombo, removeFromVariation, setVariationLayers, removeLayers, countWithLayers, removeFor, countFor, layerState,
     isStale, cleanWhen, comboName, sortCombos, combosOfLayer, previewVariation, migrate,
   };

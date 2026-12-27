@@ -14,7 +14,7 @@
     suffix: '',
     overwrite: true,
     folderName: 'cumulative',
-    png24: { transparency: true, interlaced: false, matte: 'white' },
+    png24: { transparency: true, interlaced: false, matte: 'white', quick: false },
     png8: {
       reduction: 'selective', colors: 256, dither: 'diffusion', ditherAmount: 100,
       transparency: true, transparencyDither: 'none', transparencyDitherAmount: 100,
@@ -41,7 +41,7 @@
     suffix: ['text'],
     overwrite: ['bool'],
     folderName: ['enum', ['cumulative', 'value']],
-    png24: { transparency: ['bool'], interlaced: ['bool'], matte: ['enum', MATTES] },
+    png24: { transparency: ['bool'], interlaced: ['bool'], matte: ['enum', MATTES], quick: ['bool'] },
     png8: {
       reduction: ['enum', ['perceptual', 'selective', 'adaptive', 'restrictive', 'blackWhite', 'grayscale', 'mac', 'windows']],
       colors: ['int', 2, 256],

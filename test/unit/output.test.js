@@ -23,6 +23,12 @@ test('normalize keeps valid values and fills the rest', () => {
   assert.deepEqual(o.png8, O.DEFAULTS.png8, 'other formats keep their defaults');
 });
 
+test('quick transparent PNG is opt-in, including documents saved by older panels', () => {
+  assert.equal(O.normalize({ png24: { transparency: true } }).png24.quick, false);
+  assert.equal(O.normalize({ png24: { quick: true } }).png24.quick, true);
+  assert.equal(O.normalize({ png24: { quick: 'false' } }).png24.quick, false);
+});
+
 test('normalize replaces unknown enum values and wrong types with defaults', () => {
   const o = O.normalize({ format: 'gif', trim: 'some', letterCase: 'title', folderName: 'flat', overwrite: 'yes',
     png24: { matte: 'pink', transparency: 1 }, png8: { reduction: 'magic', dither: 'x' }, tif: { compression: 'rar' } });

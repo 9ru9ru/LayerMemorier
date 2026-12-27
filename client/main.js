@@ -13,6 +13,7 @@
 
     let timer = null;
     let docChanged = false;
+    let selectionOnly = true;
     let ids = {};
     ids = await LMHost.onEvents(ev => {
       const { id, data } = LMHost.eventInfo(ev);
@@ -26,18 +27,26 @@
       // 문서 전환·닫기·새 문서는 패널이 일으킬 수 없으므로 메아리로 보고 건너뛰지 않는다.
       // 스크립트로 새 문서를 만들면 documentAfterActivate 없이 make(new: document)만 온다.
       const newDoc = id === ids.make && data.new && data.new._obj === 'document';
-      // setd 는 레이어 색이 바뀐 경우만 본다 (그 밖의 속성 변경은 무시). 패널은 색을 바꾸지 않으므로 메아리가 아니다.
-      const colorChange = id === ids.set && data.to && data.to._obj === 'layer' && data.to.color;
-      if (id === ids.set && !colorChange) return;
-      if (id === ids.docActivate || id === ids.close || newDoc || colorChange) docChanged = true;
+      // 선택 때 목록을 다시 읽지 않으므로 이름·색 등 트리에 쓰는 속성은 변경 때 읽는다.
+      const to = data.to;
+      const layerChange = id === ids.set && to && to._obj === 'layer' &&
+        (to.color || to.name != null || to.mode || to.group != null);
+      if (id === ids.set && !layerChange) return;
+      if (id === ids.docActivate || id === ids.close || newDoc || layerChange) docChanged = true;
+      // 한 묶음에 구조·눈 변경이 하나라도 있다면 뒤에 선택 이벤트가 와도 전부 읽는다.
+      const target = data._target && data._target[0];
+      if (id !== ids.select || (target && target._ref !== 'layer')) selectionOnly = false;
       clearTimeout(timer);
       timer = setTimeout(() => {
         const force = docChanged;
+        const selected = selectionOnly;
         docChanged = false;
+        selectionOnly = true;
         // 패널이 스스로 일으킨 선택·가시성 변경의 메아리는 무시한다 (LMApp.muteEcho).
         if (!force && Date.now() < LMState.echoUntil) return;
-        LMApp.refresh().catch(err => LMApp.status(err.message));
-      }, 200);
+        const update = selected ? LMApp.refreshSelection() : LMApp.refresh();
+        update.catch(err => LMApp.status(err.message));
+      }, selectionOnly ? 60 : 200);
     });
 
     await LMApp.refresh();

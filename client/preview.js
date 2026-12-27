@@ -130,5 +130,5 @@ const LMPreview = (() => {
       (on ? `<span class="preview-label hint">${esc(label())}</span>` : '');
   }
 
-  return { isOn, enable, disable, apply, prune, restore, toggleHtml };
+  return { isOn, enable, disable, apply, prune, restore, toggleHtml, label };
 })();

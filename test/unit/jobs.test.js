@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildJobs, folderSummary } = require('../../core/jobs');
+const { buildJobs, previewJobs, folderSummary } = require('../../core/jobs');
 const { enumerate } = require('../../core/variation');
 
 function cat(id, valueIds, labelFormat = '{c}{v}', folder = false) {
@@ -48,6 +48,28 @@ test('duplicate relative paths are reported as conflicts', () => {
   const { jobs, conflicts } = buildJobs(d, layers, enumerate(cats));
   assert.equal(jobs.length, 2);
   assert.deepEqual(conflicts, ['fx_A0.png']);
+});
+
+test('preview only needs output paths, but reports the same warnings and conflicts as export', () => {
+  const cats = [cat('A', ['a0', 'a1'], '{v}', true)];
+  cats[0].values[1].label = '0';
+  const d = doc([{ when: {}, layers: [11, 987] }, { when: { A: 'gone' }, layers: [20] }], { categories: cats });
+  const vs = enumerate(cats);
+  const all = buildJobs(d, layers, vs);
+  assert.deepEqual(previewJobs(d, layers, vs), {
+    jobs: all.jobs.map(({ relativePath }) => ({ relativePath })),
+    warnings: all.warnings, conflicts: all.conflicts,
+  });
+});
+
+test('an indexed export resolves overlapping and stale entries like individual previews', () => {
+  const c = require('../../core/combos');
+  const d = doc([{ when: {}, layers: [30] }, { when: { B: 'b1' }, layers: [11, 999] },
+    { when: { B: 'b1', A: 'a0' }, layers: [20, 30] }, { when: { A: 'a0', B: 'b1' }, layers: [21] },
+    { when: { A: 'missing' }, layers: [11] }, { when: { C: 'other' }, layers: [10] }]);
+  const vs = enumerate(categories);
+  const resolve = c.visibilityResolver(d.combos, layers);
+  assert.deepEqual(vs.map(resolve), vs.map(v => c.visibleLayerIds(d.combos, layers, v)));
 });
 
 test('orphan layers (not in document) produce warnings and are skipped', () => {

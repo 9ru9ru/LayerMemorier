@@ -5,6 +5,7 @@ const LMState = {
   docKey: null,       // 문서 동일성 (path, 없으면 name). 바뀌면 세션 상태를 비운다
   layers: [],         // LM.getLayers()
   selectedIds: [],    // 선택된 layerId
+  selectionRead: 0,   // 호스트의 마지막 선택 조회 번호
   collapsed: new Set(), // 접힌 그룹 id
   include: {},        // 이번만 내보낼 값 {categoryId: valueId[]} (세션)
   combo: {},          // 레이어 탭에서 고른 조합 {categoryId: valueId} (세션)
@@ -64,6 +65,30 @@ const LMApp = {
   status(msg) {
     const el = document.getElementById('status');
     el.textContent = msg || '';
+  },
+
+  // 선택만 바뀌면 XMP나 전체 레이어 트리는 다시 읽지 않는다. 호스트가 문서를
+  // 확인하고, 그 사이 다른 새로고침이나 패널 선택이 끝났으면 그 결과를 유지한다.
+  async refreshSelection() {
+    const info = LMState.docInfo;
+    if (!info) return this.refresh();
+    const read = ++LMState.selectionRead;
+    const before = LMState.selectedIds;
+    const current = () => read === LMState.selectionRead && LMState.docInfo === info &&
+      before === LMState.selectedIds && !LMState.exporting;
+    let ids;
+    try {
+      ids = await LMHost.call('getSelectedLayerIds', { name: info.name, path: info.path || null });
+    } catch (e) {
+      if (current()) return this.refresh();
+      return;
+    }
+    if (!current()) return;
+    const known = new Set(LMState.layers.map(l => l.id));
+    if (!Array.isArray(ids) || ids.some(id => !known.has(id))) return this.refresh();
+    LMState.selectedIds = ids;
+    if (LMState.tab === 'layers') LMUI.layers.paintSelection();
+    await LMPanelPreview.onSelection();
   },
 
   // 포토샵에서 전부 읽은 뒤 LMState에 한꺼번에 넣는다. docInfo를 먼저 바꾸고 나머지를 나중에

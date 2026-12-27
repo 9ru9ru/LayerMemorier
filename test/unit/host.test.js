@@ -24,6 +24,20 @@ test('host.jsx stays ES3 + ASCII', () => {
   new vm.Script(src); // 문법 오류면 throw
 });
 
+test('export only touches eyes that disagree, even if visibility changed between files', () => {
+  const visibility = { 1: true, 2: false, 3: true, 4: false };
+  const { LM, ps } = loadHost({ visibility });
+  const job = { doc: ps.docRef, on: [1, 2], off: [3, 4], path: 'C:/no/output.png' };
+  // The stub only implements visibility, not the target file rename.
+  call(LM, 'exportOne', job);
+  const ids = () => shown(ps).map(([op, desc]) => [op, desc.data.null.refs.map(ref => ref.refs[0][1])]);
+  assert.deepEqual(ids(), [['Shw ', [2]], ['Hd  ', [3]]]);
+  Object.assign(visibility, { 1: false, 2: true, 3: false });
+  ps.log.length = 0;
+  call(LM, 'measureBounds', job);
+  assert.deepEqual(ids(), [['Shw ', [1]]]);
+});
+
 test('getDocInfo reports the size in pixels whatever the ruler units are, and leaves the ruler as it was', () => {
   const { LM, ps } = loadHost({ width: 12000, height: 13500 });
   ps.app.preferences.rulerUnits = 'PERCENT';

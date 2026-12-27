@@ -44,6 +44,23 @@ test('export tab shows the unused-layer warning', () => {
   assert.doesNotMatch(e.innerHTML, /empty-reason/);
 });
 
+test('PNG fast saving is available only for compatible transparent PNG-24 output', () => {
+  const { ctx } = loadPanel();
+  setupDoc(ctx, { categories: [], combos: [], layers: [L(1, null)] });
+  const d = ctx.LMState.docData;
+  ctx.LMState.docInfo.quickPng = true;
+  const controls = () => ctx.LMUI.outputOptions.render(d);
+  assert.match(controls(), /data-out="png24.quick"/);
+  assert.doesNotMatch(controls(), /data-out="png24.quick"[^>]*disabled/);
+  ctx.LMState.docInfo.quickPng = false;
+  assert.match(controls(), /data-out="png24.quick"[^>]*disabled/);
+  ctx.LMState.docInfo.quickPng = true;
+  d.output.png24.transparency = false;
+  assert.match(controls(), /data-out="png24.quick"[^>]*disabled/);
+  d.output.format = 'jpg';
+  assert.doesNotMatch(controls(), /data-out="png24.quick"/);
+});
+
 test('ctrl on a group checkbox targets the group and all descendants', () => {
   const { ctx } = loadPanel();
   setupDoc(ctx, { categories: [cat('A', ['a'])], combos: [], layers: [L(1, null, 'group'), L(2, 1, 'group'), L(3, 2), L(4, null)] });
@@ -51,6 +68,105 @@ test('ctrl on a group checkbox targets the group and all descendants', () => {
   assert.deepEqual(arr(ctx.LMUI.layers.checkboxTargets(1, false)), [1]);
   ctx.LMState.selectedIds = [1, 4];
   assert.deepEqual(arr(ctx.LMUI.layers.checkboxTargets(4, true)), [1, 4, 2, 3]);
+});
+
+test('a Photoshop selection only reads selected ids and keeps the current document and inputs', async () => {
+  const { ctx } = loadPanel();
+  setupDoc(ctx, { categories: [], combos: [], layers: [L(1, null), L(2, null)] });
+  const calls = [];
+  ctx.LMHost.call = async (fn, doc) => { calls.push([fn, doc.path]); return [2]; };
+  ctx.LMApp.render = () => assert.fail('should not redraw');
+  await ctx.LMApp.refreshSelection();
+  assert.deepEqual(calls, [['getSelectedLayerIds', 'C:/a.psd']]);
+  assert.deepEqual(arr(ctx.LMState.selectedIds), [2]);
+});
+
+test('only pure layer selections use the short refresh, even in a burst of Photoshop events', async () => {
+  const { ctx, boot } = loadPanel();
+  const ids = { select: 1, move: 2, set: 3, docActivate: 4 };
+  const calls = [];
+  let handler, flush;
+  ctx.LMHost.load = async () => {};
+  ctx.LMHost.onEvents = async fn => { handler = fn; return ids; };
+  ctx.setTimeout = fn => { flush = fn; };
+  ctx.clearTimeout = () => { flush = null; };
+  ctx.LMApp.refresh = async () => { calls.push('full'); };
+  ctx.LMApp.refreshSelection = async () => { calls.push('selection'); };
+  await boot();
+  const emit = (eventID, eventData) => handler({ data: { eventID, eventData } });
+  const select = () => emit(ids.select, { _target: [{ _ref: 'layer' }] });
+  select(); select(); flush();
+  emit(ids.move); select(); flush();
+  emit(ids.set, { to: { _obj: 'layer', name: 'new name' } }); select(); flush();
+  emit(ids.select, { _target: [{ _ref: 'document' }] }); flush();
+  emit(ids.docActivate); select(); flush();
+  assert.deepEqual(calls, ['full', 'selection', 'full', 'full', 'full', 'full']);
+});
+
+test('selection refresh reloads on unknown ids or a document switch, ignores late responses', async () => {
+  const { ctx } = loadPanel();
+  setupDoc(ctx, { categories: [], combos: [], layers: [L(1, null)] });
+  let reads = 0;
+  ctx.LMApp.refresh = async () => { reads++; };
+  ctx.LMHost.call = async () => [99];
+  await ctx.LMApp.refreshSelection();
+  ctx.LMHost.call = async () => { throw new Error('active document changed'); };
+  await ctx.LMApp.refreshSelection();
+  assert.equal(reads, 2);
+  ctx.LMHost.call = async () => { ctx.LMState.docInfo = { name: 'b.psd' }; return [1]; };
+  await ctx.LMApp.refreshSelection();
+  assert.deepEqual(arr(ctx.LMState.selectedIds), []);
+});
+
+test('a second selection that arrived during a host call wins when the calls return in order', async () => {
+  const { ctx } = loadPanel();
+  setupDoc(ctx, { categories: [], combos: [], layers: [L(1, null), L(2, null)] });
+  const queue = [];
+  ctx.LMHost.call = () => new Promise(resolve => queue.push(resolve));
+  const first = ctx.LMApp.refreshSelection();
+  const second = ctx.LMApp.refreshSelection();
+  queue[0]([1]);
+  await first;
+  queue[1]([2]);
+  await second;
+  assert.deepEqual(arr(ctx.LMState.selectedIds), [2]);
+});
+
+test('combined crop measures identical visibility once, then exports every selected filename', async () => {
+  const { ctx } = loadPanel();
+  setupDoc(ctx, { categories: [cat('A', ['a', 'b', 'c'])], combos: [{ when: {}, layers: [1] }, { when: { A: 'c' }, layers: [2] }], layers: [L(1, null), L(2, null)] });
+  ctx.LMState.docData.output.trim = 'combined';
+  ctx.LMState.docData.destination = 'C:/out';
+  ctx.LMState.include = { A: ['a', 'b'] };
+  const calls = [];
+  ctx.LMHost.call = async (fn, arg) => {
+    calls.push([fn, arg]);
+    if (fn === 'measureBounds') return { bounds: { left: 1, top: 1, right: arg.on.length * 100, bottom: 100 } };
+    return { ok: true };
+  };
+  ctx.LMApp.refresh = async () => {};
+  await ctx.LMUI.export.run();
+  assert.equal(calls.filter(c => c[0] === 'measureBounds').length, 2);
+  const saved = calls.filter(c => c[0] === 'exportOne');
+  assert.equal(saved.length, 2);
+  assert.equal(saved[0][1].crop.right, 200, 'includes the image not exported this time');
+  assert.notEqual(saved[0][1].path, saved[1][1].path);
+});
+
+test('double clicking export during preflight starts one run, abort still restores the document', async () => {
+  const { ctx } = loadPanel();
+  setupDoc(ctx, { categories: [cat('A', ['a', 'b'])], combos: [], layers: [L(1, null)] });
+  ctx.LMState.docData.destination = 'C:/out';
+  const calls = [];
+  ctx.LMHost.call = async fn => {
+    if (fn === 'exportOne') ctx.LMState.abort = true;
+    calls.push(fn);
+    return { ok: true };
+  };
+  ctx.LMApp.refresh = async () => {};
+  await Promise.all([ctx.LMUI.export.run(), ctx.LMUI.export.run()]);
+  assert.deepEqual(calls, ['ensureDestination', 'writeDocText', 'exportBegin', 'exportOne', 'exportEnd']);
+  assert.equal(ctx.LMState.summary.aborted, true);
 });
 
 test('photoshop preview turns every non-checked layer off, independent of PSD state', async () => {
